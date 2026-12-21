@@ -617,7 +617,7 @@ export const getDiscoverProducts = async (filters?: {
 /** Fetch real enhanced images for a specific batch ID */
 export const fetchBatchImages = async (batchId: string): Promise<string[]> => {
   try {
-    const batchDetails = await apiRequest<any>(`/api/image-batches/${batchId}`, {}, true);
+    const batchDetails = await apiRequest<any>(`/api/image-batches/${batchId}`, {}, false);
     if (batchDetails?.images?.length > 0) {
       return batchDetails.images
         .map((img: any) => img.outputs?.square || img.outputs?.portrait || img.outputs?.landscape)
@@ -632,7 +632,7 @@ export const fetchBatchImages = async (batchId: string): Promise<string[]> => {
 /** Real AI Image Background Removal & Studio Lighting */
 export const processImages = async (
   imageUris: string[],
-  options?: { style?: string; simulateError?: boolean }
+  options?: { style?: string; customPrompt?: string; simulateError?: boolean }
 ): Promise<{
   id: string;
   processedImages: string[];
@@ -640,6 +640,7 @@ export const processImages = async (
   enhancements: string[];
 }> => {
   const style = options?.style || 'smart_contextual';
+  const customPrompt = options?.customPrompt?.trim() || undefined;
   let batchId = '';
 
   try {
@@ -733,6 +734,7 @@ export const processImages = async (
             headers,
             body: JSON.stringify({
               style,
+              ...(customPrompt ? { customPrompt } : {}),
               images: validImages,
             }),
           });
@@ -741,12 +743,23 @@ export const processImages = async (
             data = await response.json();
             console.log(`[API] Successfully uploaded batch of ${validImages.length} images, batchId: ${data?.batchId}`);
           } else {
-            const errText = await response.text();
+            const errText = await response.text().catch(() => '');
             console.warn(`[API] Upload response error ${response.status}:`, errText);
+            if (response.status === 401) {
+              throw new Error('Please sign in first to generate AI studio photos (401 Unauthorized).');
+            }
+            throw new Error(`Image upload failed (${response.status}): ${errText || response.statusText}`);
           }
+        } else {
+          throw new Error('Could not read image data for upload. Please try selecting the photo again.');
         }
       } catch (uploadErr: any) {
         console.warn('[API] Base64 upload attempt error:', uploadErr.message);
+        throw new Error(
+          uploadErr.message === 'Failed to fetch'
+            ? `Cannot reach AI Studio backend at ${getBaseUrl()}. Make sure the backend server is running.`
+            : uploadErr.message || 'Image upload failed.'
+        );
       }
 
       if (data && data.batchId) {
@@ -757,7 +770,7 @@ export const processImages = async (
         for (let i = 0; i < 2; i++) {
           await new Promise((resolve) => setTimeout(resolve, 800));
           try {
-            const batchDetails = await apiRequest<any>(`/api/image-batches/${batchId}`, {}, true);
+            const batchDetails = await apiRequest<any>(`/api/image-batches/${batchId}`, {}, false);
             if (batchDetails?.images?.length > 0) {
               const remoteUrls = batchDetails.images
                 .map((img: any) => img.outputs?.square || img.outputs?.portrait || img.outputs?.landscape)
@@ -803,6 +816,7 @@ export const processImages = async (
     }
   } catch (err: any) {
     console.warn('[API] AI studio processImages online attempt:', err.message);
+    throw err;
   }
 
   return {
@@ -1454,16 +1468,18 @@ export const imageStudioApi = {
     }
     return [
       { id: 'smart_contextual', name: '✨ Smart AI Craft Studio (Recommended)', description: 'Auto-detects your craft (pottery, brass, handloom, wood, jewelry) and renders an authentic matching backdrop.', previewColor: '#C26D43' },
-      { id: 'botanical_lifestyle', name: '🌿 Lifestyle Studio with Botanical Elements', description: 'Warm natural tabletop with soft cream wall, gentle morning window light, and an aesthetic potted green plant.', previewColor: '#527C44' },
-      { id: 'artisan_workshop', name: '🪵 Rustic Artisan Workshop', description: 'Warm teakwood workbench with natural wood grain and soft daylight. Ideal for pottery & crafts.', previewColor: '#A67B4B' },
-      { id: 'heritage_courtyard', name: '🏛️ Heritage Indian Courtyard', description: 'Traditional carved sandstone archway with warm ambient lighting. Perfect for brass & metalcraft.', previewColor: '#BD8253' },
-      { id: 'luxury_showcase', name: '💎 Luxury Marble Showcase', description: 'Polished Carrara marble with fine veining and soft editorial spotlight. Great for jewelry.', previewColor: '#E5E3DF' },
-      { id: 'clean_marketplace', name: '📦 Clean Marketplace Studio', description: 'Clean white cyclorama with soft diffused lighting. Amazon & Flipkart ready.', previewColor: '#F5F6F8' },
+      { id: 'botanical_lifestyle', name: '🌿 Lifestyle Studio with Botanical Elements', description: 'Warm natural tabletop with soft cream wall, gentle morning window light, and an aesthetic potted green plant in the soft background.', previewColor: '#527C44' },
+      { id: 'artisan_workshop', name: '🪵 Rustic Artisan Workshop', description: 'Warm teakwood workbench with natural wood grain and soft morning daylight. Ideal for handmade pottery, woodcraft, and terracotta.', previewColor: '#A67B4B' },
+      { id: 'heritage_courtyard', name: '🏛️ Heritage Indian Courtyard', description: 'Traditional carved sandstone archway with warm ambient lighting. Accentuates brassware, bronze, and festive temple crafts.', previewColor: '#BD8253' },
+      { id: 'luxury_showcase', name: '💎 Luxury Marble Showcase', description: 'Polished Carrara marble with fine veining and soft editorial spotlight. Perfect for jewelry, silver, and premium decorative items.', previewColor: '#E5E3DF' },
+      { id: 'clean_marketplace', name: '📦 Clean Marketplace Studio', description: 'Clean white cyclorama with soft ambient diffusion and grounded contact reflection. Perfect for Amazon & Flipkart.', previewColor: '#F5F6F8' },
+      { id: 'white_studio', name: 'White Studio', description: 'Clean white cyclorama with soft diffused lighting.', previewColor: '#F5F6F8' },
+      { id: 'wooden_surface', name: 'Wooden Surface', description: 'Warm teak wood tabletop with natural grain.', previewColor: '#A67B4B' },
     ];
   },
   getStylePreviewUrl: (id: string) => getApiUrl(`/api/studio-styles/${id}/preview`),
   processImages,
-  getBatchStatus: (id: string) => apiRequest<any>(`/api/image-batches/${id}`, {}, true),
+  getBatchStatus: (id: string) => apiRequest<any>(`/api/image-batches/${id}`, {}, false),
     fetchBatchImages,
 };
 
